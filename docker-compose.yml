@@ -1,0 +1,205 @@
+services:
+
+  redis-master:
+    image: redis:7.2-alpine
+    container_name: redis-master
+    command: >
+      redis-server
+      --requirepass DrukBazaar@Redis2025
+      --appendonly yes
+      --appendfsync everysec
+      --aof-use-rdb-preamble yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-master-data:/data
+    networks:
+      - drukbazaar-net
+    restart: unless-stopped
+
+  redis-replica-1:
+    image: redis:7.2-alpine
+    container_name: redis-replica-1
+    command: >
+      redis-server
+      --requirepass DrukBazaar@Redis2025
+      --masterauth DrukBazaar@Redis2025
+      --replicaof redis-master 6379
+      --appendonly yes
+      --appendfsync everysec
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis-replica1-data:/data
+    networks:
+      - drukbazaar-net
+    depends_on:
+      - redis-master
+    restart: unless-stopped
+
+  redis-replica-2:
+    image: redis:7.2-alpine
+    container_name: redis-replica-2
+    command: >
+      redis-server
+      --requirepass DrukBazaar@Redis2025
+      --masterauth DrukBazaar@Redis2025
+      --replicaof redis-master 6379
+      --appendonly yes
+      --appendfsync everysec
+    ports:
+      - "6381:6379"
+    volumes:
+      - redis-replica2-data:/data
+    networks:
+      - drukbazaar-net
+    depends_on:
+      - redis-master
+    restart: unless-stopped
+
+  redis-sentinel-1:
+    image: redis:7.2-alpine
+    container_name: redis-sentinel-1
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26379:26379"
+    volumes:
+      - ./redis/sentinel/sentinel.conf:/etc/sentinel.conf
+    networks:
+      - drukbazaar-net
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    restart: unless-stopped
+
+  redis-sentinel-2:
+    image: redis:7.2-alpine
+    container_name: redis-sentinel-2
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26380:26379"
+    volumes:
+      - ./redis/sentinel/sentinel.conf:/etc/sentinel.conf
+    networks:
+      - drukbazaar-net
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    restart: unless-stopped
+
+  redis-sentinel-3:
+    image: redis:7.2-alpine
+    container_name: redis-sentinel-3
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26381:26379"
+    volumes:
+      - ./redis/sentinel/sentinel.conf:/etc/sentinel.conf
+    networks:
+      - drukbazaar-net
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    restart: unless-stopped
+
+  mongo1:
+    image: mongo:7.0
+    container_name: mongo1
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo1-data:/data/db
+    networks:
+      - drukbazaar-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27017", "--eval", "db.adminCommand('ping').ok", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo2:
+    image: mongo:7.0
+    container_name: mongo2
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo2-data:/data/db
+    networks:
+      - drukbazaar-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27017", "--eval", "db.adminCommand('ping').ok", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo3:
+    image: mongo:7.0
+    container_name: mongo3
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    ports:
+      - "27019:27017"
+    volumes:
+      - mongo3-data:/data/db
+    networks:
+      - drukbazaar-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27017", "--eval", "db.adminCommand('ping').ok", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo-setup:
+    image: mongo:7.0
+    container_name: mongo-setup
+    depends_on:
+      mongo1:
+        condition: service_healthy
+      mongo2:
+        condition: service_healthy
+      mongo3:
+        condition: service_healthy
+    networks:
+      - drukbazaar-net
+    restart: "no"
+    entrypoint: >
+      mongosh --host mongo1 --port 27017 --eval "
+        var status = rs.status();
+        if (status.ok === 1) {
+          print('Replica set already initialized');
+        } else {
+          rs.initiate({
+            _id: 'rs0',
+            members: [
+              { _id: 0, host: 'mongo1:27017' },
+              { _id: 1, host: 'mongo2:27017' },
+              { _id: 2, host: 'mongo3:27017' }
+            ]
+          });
+          print('Replica set initialized');
+        }
+      "
+
+networks:
+  drukbazaar-net:
+    driver: bridge
+
+volumes:
+  redis-master-data:
+  redis-replica1-data:
+  redis-replica2-data:
+  mongo1-data:
+  mongo2-data:
+  mongo3-data:
